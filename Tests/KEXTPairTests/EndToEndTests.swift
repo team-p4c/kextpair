@@ -1,13 +1,17 @@
 import Foundation
+import KEXTPairCore
 import XCTest
 @testable import KEXTPair
+@testable import KEXTPairKit
 
 /// Drives the same model and service the window uses against the real mirror.
 /// It reads parts of two Kernel Debug Kits over the network, so it only runs when asked:
 ///
-///     KDK_E2E_PAIR=26B7124,26B7131 swift test --filter EndToEndTests
+///     KDK_E2E_PAIR=26B123,26B131 swift test --filter EndToEndTests
 ///
-/// Only package metadata and the two selected KEXTs are downloaded, usually well under 200 MB.
+/// It extracts every changed KEXT, one KEXT that is the same in both builds, and the release
+/// kernel of this Mac when the KDKs have it. Set KDK_E2E_CHANGED to the expected number of
+/// changed KEXTs to check it, such as 15 for 26B123 and 26B131.
 final class EndToEndTests: XCTestCase {
     @MainActor
     func testPrepareAndExtractARealPair() async throws {
@@ -29,30 +33,56 @@ final class EndToEndTests: XCTestCase {
         model.versionSelectionDidChange()
         XCTAssertTrue(model.canPrepare)
 
+        let started = Date()
         model.prepareSelectedPair()
         try await waitUntil(timeout: 600) { model.phase != .preparing }
         XCTAssertEqual(model.phase, .ready, model.errorMessage ?? "")
-        XCTAssertFalse(model.components.isEmpty)
+        let prepared = Date().timeIntervalSince(started)
+        let changed = model.kextCount(.changed)
+        print("E2E prepared in \(String(format: "%.1f", prepared)) s: \(changed) of \(model.kextTotal) KEXTs changed, "
+              + "\(model.kextCount(.added)) added, \(model.kextCount(.removed)) removed, \(model.components.filter { $0.kind == .kernel }.count) kernels. \(model.statusText)")
+        if let expected = ProcessInfo.processInfo.environment["KDK_E2E_CHANGED"].flatMap(Int.init) { XCTAssertEqual(changed, expected) }
+        XCTAssertEqual(model.showsChangedOnly, changed > 0)
 
-        let withDSYM = model.components.first { $0.symbolKind == .dwarfDSYM }
-        let symbolsOnly = model.components.first { $0.symbolKind == .machOSymbolsOnly }
-        for component in [withDSYM, symbolsOnly].compactMap({ $0 }) {
-            model.toggleComponent(component)
-        }
-        let output = FileManager.default.temporaryDirectory
-            .appendingPathComponent("KEXTPairE2E-\(UUID().uuidString)", isDirectory: true)
+        model.selectAllChangedComponents()
+        XCTAssertEqual(model.selectedComponentIDs.count, changed)
+        model.showsChangedOnly = false
+        let identical = model.filteredComponents.first { $0.kind == .kext && $0.status == .identical && $0.symbolKind == .machOSymbolsOnly }
+        let kernel = model.components.first(where: \.isHostKernel) ?? model.components.first { $0.kind == .kernel && $0.isSelectable }
+        for component in [identical, kernel].compactMap({ $0 }) { model.toggleComponent(component) }
+        let selection = model.selectedComponents
+
+        let output = FileManager.default.temporaryDirectory.appendingPathComponent("KEXTPairE2E-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: output) }
         model.setOutputDirectory(output)
+        let extracting = Date()
         model.extractSelectedComponents()
-        try await waitUntil(timeout: 900) { model.phase != .readingKEXTs && model.phase != .extracting }
+        try await waitUntil(timeout: 1800) { model.phase != .extracting }
         XCTAssertEqual(model.phase, .completed, model.errorMessage ?? "")
         XCTAssertNil(model.errorMessage)
+        let summary = try XCTUnwrap(model.lastSummary)
+        print("E2E extracted \(summary.extracted.count) of \(selection.count) in \(String(format: "%.1f", Date().timeIntervalSince(extracting))) s, "
+              + "downloading \(ByteCountFormatter.string(fromByteCount: summary.downloadedBytes, countStyle: .file)) (\(summary.downloadedBytes) bytes); "
+              + "skipped \(summary.skipped.count). Total \(String(format: "%.1f", Date().timeIntervalSince(started))) s.")
 
-        let manifests = try FileManager.default.subpathsOfDirectory(atPath: output.path)
-            .filter { $0.hasSuffix("manifest.json") }
-        let selected = model.logs.map(\.text).joined(separator: "\n")
-        XCTAssertGreaterThanOrEqual(manifests.count, 3, selected)
-        print("E2E output:\n" + manifests.sorted().joined(separator: "\n"))
+        // Every item is laid out for debuggers, and index.json lists it with its UUIDs.
+        let root = output.appendingPathComponent("\(builds[0])-\(builds[1])", isDirectory: true)
+        let index = try PairIndex.decoder.decode(PairIndex.self, from: Data(contentsOf: root.appendingPathComponent("index.json")))
+        XCTAssertEqual(index.items.count + index.skipped.count, selection.count)
+        for item in index.items {
+            for side in [item.before, item.after] {
+                let binary = try MachOContainer.inspect(Data(contentsOf: root.appendingPathComponent(side.binary)))
+                XCTAssertEqual(binary.map(\.architecture), [item.architecture], item.name)
+                XCTAssertEqual(binary.first?.uuid, side.uuid, item.name)
+                XCTAssertTrue(FileManager.default.fileExists(atPath: root.appendingPathComponent(side.symbols).path), side.symbols)
+                if side.symbols.contains(".dSYM/") {
+                    XCTAssertEqual(try MachOContainer.inspect(Data(contentsOf: root.appendingPathComponent(side.symbols))).first?.uuid, side.uuid, item.name)
+                }
+            }
+            XCTAssertEqual(item.status, selection.first { $0.folderName == item.name }?.status, item.name)
+        }
+        if let kernel { XCTAssertTrue(index.items.contains { $0.name == kernel.folderName && $0.kind == .kernel }) }
+        print("E2E index:\n" + index.items.map { "\($0.status.rawValue) \($0.name) \($0.architecture)" }.joined(separator: "\n"))
 
         // The prepared pair stays ready, so a second KEXT needs no preparation.
         XCTAssertTrue(model.hasPreparedPair)

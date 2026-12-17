@@ -1,7 +1,8 @@
 #!/bin/zsh
-# Builds a universal (Apple silicon + Intel) "KEXTPair.app" into dist/.
-# The bundle is ad-hoc signed. Set CODESIGN_IDENTITY to sign with your own
-# Developer ID instead.
+# Builds a universal (Apple silicon + Intel) "KEXTPair.app" into dist/, with
+# the kextpair command-line tool inside it at Contents/Helpers/kextpair and
+# beside it at dist/kextpair. Both are ad-hoc signed. Set CODESIGN_IDENTITY to
+# sign with your own Developer ID instead.
 set -euo pipefail
 
 SCRIPT_DIR="${0:A:h}"
@@ -19,28 +20,33 @@ if [[ -z "${DEVELOPER_DIR:-}" && -d /Applications/Xcode.app/Contents/Developer ]
 fi
 
 binaries=()
+tools=()
 for arch in arm64 x86_64; do
     scratch="$PROJECT_DIR/.build-$arch"
     triple="$arch-apple-macosx12.0"
-    xcrun swift build \
-        --package-path "$PROJECT_DIR" \
-        --scratch-path "$scratch" \
-        --triple "$triple" \
-        -c release \
-        --product KEXTPair
+    for product in KEXTPair kextpair-cli; do
+        xcrun swift build \
+            --package-path "$PROJECT_DIR" \
+            --scratch-path "$scratch" \
+            --triple "$triple" \
+            -c release \
+            --product "$product"
+    done
     bin_dir="$(xcrun swift build \
         --package-path "$PROJECT_DIR" \
         --scratch-path "$scratch" \
         --triple "$triple" \
         -c release --show-bin-path)"
     binaries+=("$bin_dir/KEXTPair")
+    tools+=("$bin_dir/kextpair-cli")
 done
 
-rm -rf -- "$APP_DIR"
-mkdir -p "$CONTENTS_DIR/MacOS" "$RESOURCES_DIR"
+rm -rf -- "$APP_DIR" "$PROJECT_DIR/dist/kextpair"
+mkdir -p "$CONTENTS_DIR/MacOS" "$CONTENTS_DIR/Helpers" "$RESOURCES_DIR"
 lipo -create "${binaries[@]}" -output "$CONTENTS_DIR/MacOS/KEXTPair"
+lipo -create "${tools[@]}" -output "$CONTENTS_DIR/Helpers/kextpair"
 # Drop debug and local symbols; they carry absolute paths from the build machine.
-strip -S -x "$CONTENTS_DIR/MacOS/KEXTPair"
+strip -S -x "$CONTENTS_DIR/MacOS/KEXTPair" "$CONTENTS_DIR/Helpers/kextpair"
 
 cp "$SOURCE_RESOURCES/AppIcon.icns" "$RESOURCES_DIR/"
 xcrun xcstringstool compile "$PROJECT_DIR/Localization/Localizable.xcstrings" \
@@ -63,7 +69,15 @@ plutil -insert LSMinimumSystemVersion -string "12.0" "$PLIST"
 plutil -insert NSHighResolutionCapable -bool true "$PLIST"
 plutil -insert NSHumanReadableCopyright -string "Released under the MIT License." "$PLIST"
 
+# Nested code is signed before the bundle that contains it.
+codesign --force --options runtime --identifier "$BUNDLE_IDENTIFIER.cli" \
+    --sign "${CODESIGN_IDENTITY:--}" "$CONTENTS_DIR/Helpers/kextpair"
 codesign --force --options runtime --sign "${CODESIGN_IDENTITY:--}" "$APP_DIR"
-codesign --verify --strict "$APP_DIR"
+codesign --verify --deep --strict "$APP_DIR"
+
+ditto "$CONTENTS_DIR/Helpers/kextpair" "$PROJECT_DIR/dist/kextpair"
+codesign --verify --strict "$PROJECT_DIR/dist/kextpair"
+[[ "$("$PROJECT_DIR/dist/kextpair" --version)" == "$VERSION" ]]
 
 print "$APP_DIR"
+print "$PROJECT_DIR/dist/kextpair"

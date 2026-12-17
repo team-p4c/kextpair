@@ -1,4 +1,5 @@
 import AppKit
+import KEXTPairKit
 import SwiftUI
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -57,7 +58,9 @@ private struct AppCommands: Commands {
             Button("Prepare Pair") { model.prepareSelectedPair() }
                 .disabled(!model.canPrepare)
             Button("Select All KEXTs") { model.selectAllFilteredComponents() }
-                .disabled(model.phase.isBusy || model.filteredComponents.isEmpty)
+                .disabled(model.phase.isBusy || !model.filteredComponents.contains(where: \.isSelectable))
+            Button("Select All Changed KEXTs") { model.selectAllChangedComponents() }
+                .disabled(model.phase.isBusy || model.changedKEXTs.isEmpty)
             Button("Extract") { model.extractSelectedComponents() }
                 .keyboardShortcut(.return, modifiers: .command)
                 .disabled(!model.canExtract)

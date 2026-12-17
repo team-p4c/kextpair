@@ -1,5 +1,6 @@
 import AppKit
 import KEXTPairCore
+import KEXTPairKit
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -140,37 +141,9 @@ private struct ReleaseCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 6) {
-                Circle().fill(side.tint).frame(width: 7, height: 7)
-                Text(side.title).font(.caption.weight(.semibold)).textCase(.uppercase).foregroundStyle(side.tint)
-                Spacer()
-                if release?.isBeta == true { Badge(text: "Beta", systemImage: "testtube.2") }
-            }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(release.map { $0.familyName ?? $0.platformFamily } ?? String(localized: "No build selected"))
-                    .font(.system(size: 26, weight: .semibold, design: .rounded)).foregroundStyle(release == nil ? .secondary : .primary)
-                    .lineLimit(1).minimumScaleFactor(0.7)
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(release?.version ?? "—").font(.system(.title3, design: .rounded).weight(.medium)).monospacedDigit()
-                    if let release {
-                        Text(release.build).font(.system(.callout, design: .monospaced)).padding(.horizontal, 6)
-                            .background(side.tint.opacity(0.14), in: Capsule()).textSelection(.enabled)
-                    }
-                }
-            }
-            .accessibilityElement(children: .combine)
-            Picker(side.buildLabel, selection: $selection) {
-                if !releases.contains(where: { $0.id == selection }) { Text("Choose a build").tag(selection) }
-                ForEach(families, id: \.title) { family in
-                    Section(family.title) {
-                        ForEach(family.releases) { release in
-                            Text("\(release.version) (\(release.build))" + (release.isBeta ? " · " + String(localized: "Beta") : "")
-                                 + (release.isAvailableLocally ? " · " + String(localized: "Local") : "")).tag(release.id)
-                        }
-                    }
-                }
-            }
-            .labelsHidden().disabled(isDisabled || releases.isEmpty)
+            header
+            title
+            picker
             Text(provenance).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
         }
         .padding(14)
@@ -178,6 +151,60 @@ private struct ReleaseCard: View {
         .card(tint: side.tint.opacity(0.06))
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(side.title))
+    }
+
+    private var header: some View {
+        HStack(spacing: 6) {
+            Circle().fill(side.tint).frame(width: 7, height: 7)
+            Text(side.title).font(.caption.weight(.semibold)).textCase(.uppercase).foregroundStyle(side.tint)
+            Spacer()
+            if release?.isBeta == true { Badge(text: "Beta", systemImage: "testtube.2") }
+        }
+    }
+
+    private var title: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(familyTitle)
+                .font(.system(size: 26, weight: .semibold, design: .rounded))
+                .foregroundStyle(release == nil ? .secondary : .primary)
+                .lineLimit(1).minimumScaleFactor(0.7)
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(release?.version ?? "—").font(.system(.title3, design: .rounded).weight(.medium)).monospacedDigit()
+                if let release {
+                    Text(release.build).font(.system(.callout, design: .monospaced)).padding(.horizontal, 6)
+                        .background(side.tint.opacity(0.14), in: Capsule()).textSelection(.enabled)
+                }
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var picker: some View {
+        Picker(side.buildLabel, selection: $selection) {
+            if !releases.contains(where: { $0.id == selection }) { Text("Choose a build").tag(selection) }
+            ForEach(families, id: \.title) { family in
+                Section(family.title) {
+                    ForEach(family.releases) { release in
+                        Text(menuTitle(release)).tag(release.id)
+                    }
+                }
+            }
+        }
+        .labelsHidden()
+        .disabled(isDisabled || releases.isEmpty)
+    }
+
+    private var familyTitle: String {
+        guard let release else { return String(localized: "No build selected") }
+        return release.familyName ?? release.platformFamily
+    }
+
+    private func menuTitle(_ release: KDKReleaseOption) -> String {
+        var parts = ["\(release.version) (\(release.build))"]
+        if !release.train.isMain { parts.append(release.train.label) }
+        if release.isBeta { parts.append(String(localized: "Beta")) }
+        if release.isAvailableLocally { parts.append(String(localized: "Local")) }
+        return parts.joined(separator: " · ")
     }
 
     /// Groups the menu by macOS family, so a catalog of a hundred builds stays scannable.
@@ -225,15 +252,13 @@ private struct StatusCard: View {
                 }
                 .accessibilityElement(children: .combine)
                 Spacer(minLength: 12)
-                if model.phase.isBusy, model.phase != .readingKEXTs, model.progress > 0 {
+                if model.phase.isBusy, model.progress > 0 {
                     Text(model.progress, format: .percent.precision(.fractionLength(0))).font(.callout.monospacedDigit()).foregroundStyle(.secondary)
                 }
                 actions
             }
-            if [.preparing, .extracting, .readingKEXTs, .cancelling].contains(model.phase) {
-                // Reading KEXTs reports no fractions, so show that work continues instead of a bar parked at zero.
-                Group { if model.phase == .readingKEXTs { ProgressView() } else { ProgressView(value: model.progress) } }
-                    .progressViewStyle(.linear).tint(tint).accessibilityLabel(Text(title))
+            if [.preparing, .extracting, .cancelling].contains(model.phase) {
+                ProgressView(value: model.progress).progressViewStyle(.linear).tint(tint).accessibilityLabel(Text(title))
             }
         }
         .padding(.horizontal, 14).padding(.vertical, 12)
@@ -309,7 +334,6 @@ private struct StatusCard: View {
         case .idle: String(localized: "Ready")
         case .loadingCatalog: String(localized: "Loading Catalog")
         case .preparing: String(localized: "Preparing Pair")
-        case .readingKEXTs: String(localized: "Reading KEXTs")
         case .ready: String(localized: "Pair Ready")
         case .extracting: String(localized: "Extracting")
         case .cancelling: String(localized: "Cancelling")
@@ -369,35 +393,48 @@ private struct KEXTSection: View {
         VStack(alignment: .leading, spacing: 10) {
             StepHeader(number: 2, title: "Select KEXTs") {
                 if !model.components.isEmpty {
-                    Text("\(model.selectedComponentIDs.count) of \(model.components.count) selected").font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+                    Text("\(model.selectedComponentIDs.count) of \(model.components.filter(\.isSelectable).count) selected")
+                        .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
                     Button(model.componentSearch.trimmingCharacters(in: .whitespaces).isEmpty
-                           ? String(localized: "Select All") : String(localized: "Select \(model.filteredComponents.count) Matches")) {
+                           ? String(localized: "Select All") : String(localized: "Select \(model.filteredComponents.filter(\.isSelectable).count) Matches")) {
                         model.selectAllFilteredComponents()
                     }
-                    .disabled(model.phase.isBusy || model.filteredComponents.isEmpty)
+                    .disabled(model.phase.isBusy || !model.filteredComponents.contains(where: \.isSelectable))
                     Button("Clear") { model.clearComponentSelection() }.disabled(model.phase.isBusy || model.selectedComponentIDs.isEmpty)
                 }
                 TextField("Search KEXTs", text: $model.componentSearch).textFieldStyle(.roundedBorder).frame(width: 240)
                     .focused($searchFocused).onExitCommand { model.componentSearch = "" }.disabled(model.components.isEmpty)
                     .onReceive(NotificationCenter.default.publisher(for: .focusKEXTSearch)) { _ in searchFocused = true }
             }
+            if !model.components.isEmpty { ChangeBar(model: model) }
             Group {
                 if model.components.isEmpty {
                     EmptyState(systemImage: model.phase == .preparing ? "shippingbox" : "square.stack.3d.down.right",
                                title: model.phase == .preparing ? "Preparing the Pair" : "No Pair Prepared",
-                               message: model.phase == .preparing ? "The KEXTs both builds contain will appear here."
+                               message: model.phase == .preparing ? "The KEXTs of both builds will appear here."
                                    : "Choose two builds above and click Prepare Pair. You can also drop KDK disk images from Apple onto this window.")
+                } else if model.filteredComponents.isEmpty, model.componentSearch.trimmingCharacters(in: .whitespaces).isEmpty {
+                    EmptyState(systemImage: "equal.circle", title: "No Changed KEXTs",
+                               message: "Every KEXT is identical in both builds. Turn off Changed only to list them all.")
                 } else if model.filteredComponents.isEmpty {
                     EmptyState(systemImage: "magnifyingglass", title: "No Matching KEXTs",
-                               message: "Nothing in both builds matches “\(model.componentSearch)”.")
+                               message: "Nothing in the list matches “\(model.componentSearch)”.")
                 } else {
                     ScrollView {
-                        LazyVStack(spacing: 2) {
-                            ForEach(model.filteredComponents) { component in
-                                ComponentRow(component: component, isSelected: model.selectedComponentIDs.contains(component.id)) {
-                                    model.toggleComponent(component)
+                        LazyVStack(alignment: .leading, spacing: 2, pinnedViews: [.sectionHeaders]) {
+                            ForEach(groups, id: \.title) { group in
+                                Section {
+                                    ForEach(group.components) { component in
+                                        ComponentRow(component: component, isSelected: model.selectedComponentIDs.contains(component.id)) {
+                                            model.toggleComponent(component)
+                                        }
+                                        .disabled(model.phase.isBusy || !component.isSelectable)
+                                    }
+                                } header: {
+                                    Text(group.title).font(.caption.weight(.semibold)).foregroundStyle(.secondary).textCase(.uppercase)
+                                        .padding(.horizontal, 10).padding(.vertical, 4).frame(maxWidth: .infinity, alignment: .leading)
+                                        .background(Color(nsColor: .textBackgroundColor))
                                 }
-                                .disabled(model.phase.isBusy)
                             }
                         }
                         .padding(6)
@@ -407,6 +444,42 @@ private struct KEXTSection: View {
             .frame(maxWidth: .infinity, minHeight: 150, maxHeight: .infinity)
             .card(fill: Color(nsColor: .textBackgroundColor))
         }
+    }
+
+    /// Kernels sit in their own group above the KEXTs.
+    private var groups: [(title: String, components: [KEXTSelectionOption])] {
+        let visible = model.filteredComponents
+        return [(String(localized: "Kernels"), visible.filter { $0.kind == .kernel }), (String(localized: "KEXTs"), visible.filter { $0.kind == .kext })]
+            .filter { !$0.1.isEmpty }
+    }
+}
+
+/// How many KEXTs changed, the Changed only filter, and a shortcut to select every changed KEXT.
+private struct ChangeBar: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Label(summary, systemImage: model.kextCount(.changed) == 0 ? "equal.circle" : "arrow.left.arrow.right")
+                .font(.callout).foregroundStyle(.secondary)
+            Spacer(minLength: 12)
+            Toggle("Changed only", isOn: $model.showsChangedOnly).toggleStyle(.switch).controlSize(.mini)
+                .help("Hide KEXTs and kernels whose binary is identical in both builds")
+            Button(String(localized: "Select All Changed")) { model.selectAllChangedComponents() }
+                .disabled(model.phase.isBusy || model.changedKEXTs.isEmpty)
+                .help("Select every KEXT whose binary differs between the builds. Kernels are not included.")
+        }
+    }
+
+    private var summary: String {
+        let changed = model.kextCount(.changed), total = model.kextTotal
+        guard changed + model.kextCount(.added) + model.kextCount(.removed) > 0 else {
+            return String(localized: "No KEXT changed. The two builds have identical KEXTs.")
+        }
+        var parts = [String(localized: "\(changed) of \(total) KEXTs changed")]
+        if model.kextCount(.added) > 0 { parts.append(String(localized: "\(model.kextCount(.added)) added")) }
+        if model.kextCount(.removed) > 0 { parts.append(String(localized: "\(model.kextCount(.removed)) removed")) }
+        return parts.joined(separator: " · ")
     }
 }
 
@@ -419,14 +492,18 @@ private struct ComponentRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 12) {
-                Image(systemName: isSelected ? "checkmark.square.fill" : "square").font(.system(size: 15))
+                Image(systemName: !component.isSelectable ? "minus.square" : isSelected ? "checkmark.square.fill" : "square").font(.system(size: 15))
                     .foregroundStyle(isSelected ? Color.accentColor : Color.secondary).frame(width: 18)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(component.displayName).font(.body.weight(.medium))
+                    HStack(spacing: 6) {
+                        Text(component.displayName).font(.body.weight(.medium))
+                        if component.isHostKernel { Badge(text: "This Mac", systemImage: "laptopcomputer").help("The kernel built for the chip in this Mac") }
+                    }
                     Text(component.relativeBundlePath).font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary)
                         .lineLimit(1).truncationMode(.middle)
                 }
                 Spacer(minLength: 8)
+                statusBadge
                 switch component.symbolKind {
                 case .dwarfDSYM: Badge(text: "dSYM", systemImage: "checkmark.seal")
                     .help("Apple ships a matching dSYM with full DWARF debug information for both builds")
@@ -445,6 +522,19 @@ private struct ComponentRow: View {
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }
+
+    @ViewBuilder private var statusBadge: some View {
+        switch component.status {
+        case .changed: Badge(text: "Changed", systemImage: "arrow.left.arrow.right", tint: .orange)
+            .help("The binary differs between the two builds")
+        case .identical: Badge(text: "Identical", systemImage: "equal")
+            .help("The binary has the same size and checksum in both builds")
+        case .added: Badge(text: "Added", systemImage: "plus.circle", tint: .teal)
+            .help("Only the patched build has this, so it cannot be extracted as a pair")
+        case .removed: Badge(text: "Removed", systemImage: "minus.circle", tint: .orange)
+            .help("Only the vulnerable build has this, so it cannot be extracted as a pair")
+        }
+    }
 }
 
 // MARK: - Step 3: extract
@@ -459,13 +549,13 @@ private struct ExtractSection: View {
                 Picker("Architecture", selection: $model.architectureChoice) {
                     ForEach(ArchitectureChoice.menu, id: \.self) { choice in
                         switch choice {
-                        case .automatic: Text("Automatic (arm64e)").tag(choice)
+                        case .automatic: Text("Automatic").tag(choice)
                         case .specific(let architecture): Text(verbatim: architecture).tag(choice)
                         }
                     }
                 }
                 .fixedSize().disabled(model.phase.isBusy)
-                .help("Automatic uses arm64e when both builds have it, then arm64, then x86_64.")
+                .help("Automatic chooses for each KEXT: arm64e when both builds have it, then arm64, then x86_64. A specific architecture skips the KEXTs that lack it.")
                 Divider().frame(height: 22)
                 Image(nsImage: model.outputDirectory.map { NSWorkspace.shared.icon(forFile: $0.path) } ?? NSWorkspace.shared.icon(for: .folder))
                     .resizable().frame(width: 20, height: 20).accessibilityHidden(true)
@@ -519,10 +609,11 @@ private struct StepHeader<Accessory: View>: View {
 private struct Badge: View {
     let text: LocalizedStringKey
     let systemImage: String
+    var tint: Color?
 
     var body: some View {
-        Label(text, systemImage: systemImage).font(.caption.weight(.medium)).foregroundStyle(.secondary)
-            .padding(.horizontal, 7).padding(.vertical, 2).background(Color.primary.opacity(0.06), in: Capsule()).fixedSize()
+        Label(text, systemImage: systemImage).font(.caption.weight(.medium)).foregroundStyle(tint ?? .secondary)
+            .padding(.horizontal, 7).padding(.vertical, 2).background((tint ?? .primary).opacity(tint == nil ? 0.06 : 0.12), in: Capsule()).fixedSize()
     }
 }
 

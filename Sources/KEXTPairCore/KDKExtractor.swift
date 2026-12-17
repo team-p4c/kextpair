@@ -1,7 +1,7 @@
 import Foundation
 
-/// Writes one verified pair: the chosen slice of each binary, its dSYM slice
-/// or Mach-O symbol map, and manifests, moved into place in one step.
+/// Writes one verified pair: the chosen slice of each binary, its dSYM slice as a
+/// dSYM bundle or its Mach-O symbol map, and manifests, moved into place in one step.
 public actor KDKExtractor {
     private let fileManager: FileManager
 
@@ -26,7 +26,7 @@ public actor KDKExtractor {
         guard MachOContainer.isValidArchitectureName(arch) else { throw KDKExtractorError.invalidArchitecture(arch) }
         let executable = pair.before.executableName
         guard executable == pair.after.executableName else { throw KDKExtractorError.componentNotCommon(pair.displayName) }
-        guard !executable.isEmpty, !executable.contains("/"), executable != ".", executable != ".." else { throw KDKExtractorError.unsafeFileName(executable) }
+        guard !executable.isEmpty, !executable.contains("/"), ![".", "..", "manifest.json"].contains(executable) else { throw KDKExtractorError.unsafeFileName(executable) }
         let names = PairSide.allCases.map(\.rawValue) + ["manifest.json"]
         progress(ExtractionEvent(phase: .preparing, fractionCompleted: 0.02, message: String(localized: "Preparing the output folder…")))
         try fileManager.createDirectory(at: output, withIntermediateDirectories: true)
@@ -47,10 +47,15 @@ public actor KDKExtractor {
             guard let uuid = binary.slice.uuid else { throw KDKExtractorError.missingUUID(path: executable, architecture: arch) }
             let symbols = try source.dwarfData.map { try MachOContainer.extractSlice(arch, from: $0, label: "\(buildName) \(executable).dSYM") }
             if let symbols, symbols.slice.uuid != uuid { throw KDKExtractorError.uuidMismatch(binary: uuid, symbols: symbols.slice.uuid ?? "—", architecture: arch) }
-            let binaryName = "\(executable).\(arch)", symbolName = symbols == nil ? "\(executable).symbols.txt" : "\(executable).dSYM.\(arch)"
+            // The thin binary keeps its own name, and its dSYM is a real bundle beside it, so lldb, IDA and Ghidra find it.
+            let binaryName = executable, symbolName = symbols == nil ? "\(executable).symbols.txt" : Self.dwarfPath(executable)
             try binary.data.write(to: dir.appendingPathComponent(binaryName), options: .withoutOverwriting)
             try fileManager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dir.appendingPathComponent(binaryName).path)
-            try (symbols?.data ?? Data(try MachOContainer.symbolTable(of: binary.data).utf8)).write(to: dir.appendingPathComponent(symbolName), options: .withoutOverwriting)
+            if let symbols {
+                try writeDSYMBundle(symbols.data, executable: executable, in: dir)
+            } else {
+                try Data(try MachOContainer.symbolTable(of: binary.data).utf8).write(to: dir.appendingPathComponent(symbolName), options: .withoutOverwriting)
+            }
             let manifest = SideExtractionManifest(
                 side: side, platformFamily: MacOSPlatform.familyName(for: source.version), macOSVersion: source.version, build: source.build,
                 source: source.origin, componentName: source.displayName, sourceBundlePath: source.bundlePath, architecture: arch, binaryFile: binaryName,
@@ -68,6 +73,23 @@ public actor KDKExtractor {
         try commit(stage, into: output, names: names, overwrite: request.overwriteExisting)
         progress(ExtractionEvent(phase: .completed, fractionCompleted: 1, message: String(localized: "Extracted and verified \(pair.displayName).")))
         return PairExtractionResult(outputDirectory: output, manifest: manifest)
+    }
+
+    /// `<exe>.dSYM/Contents/Resources/DWARF/<exe>`, relative to a side folder.
+    public static func dwarfPath(_ executable: String) -> String { "\(executable).dSYM/Contents/Resources/DWARF/\(executable)" }
+
+    /// The same layout and Info.plist that `dsymutil` writes.
+    private func writeDSYMBundle(_ dwarf: Data, executable: String, in directory: URL) throws {
+        let contents = directory.appendingPathComponent("\(executable).dSYM/Contents", isDirectory: true)
+        try fileManager.createDirectory(at: contents.appendingPathComponent("Resources/DWARF", isDirectory: true), withIntermediateDirectories: true)
+        let info: [String: String] = [
+            "CFBundleDevelopmentRegion": "English", "CFBundleIdentifier": "com.apple.xcode.dsym.\(executable)",
+            "CFBundleInfoDictionaryVersion": "6.0", "CFBundlePackageType": "dSYM", "CFBundleSignature": "????",
+            "CFBundleShortVersionString": "1.0", "CFBundleVersion": "1",
+        ]
+        try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
+            .write(to: contents.appendingPathComponent("Info.plist"), options: .withoutOverwriting)
+        try dwarf.write(to: directory.appendingPathComponent(Self.dwarfPath(executable)), options: .withoutOverwriting)
     }
 
     private func preflight(_ output: URL, names: [String], overwrite: Bool) throws {

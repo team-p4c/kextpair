@@ -1,8 +1,9 @@
 #!/bin/zsh
 # Builds the app and packs it into dist/KEXTPair-<version>.dmg and
-# .zip, each with a SHA-256 file. The disk image opens to the app next to an
-# Applications link, so people install by dragging one onto the other. Both
-# archives are opened again to check that the signature and every file survived.
+# .zip, and the command-line tool into dist/kextpair-cli-<version>.zip, each
+# with a SHA-256 file. The disk image opens to the app next to an Applications
+# link, so people install by dragging one onto the other. Every archive is
+# opened again to check that the signature and every file survived.
 set -euo pipefail
 
 SCRIPT_DIR="${0:A:h}"
@@ -13,6 +14,7 @@ APP_NAME="KEXTPair"
 APP_DIR="$PROJECT_DIR/dist/$APP_NAME.app"
 ARCHIVE="$PROJECT_DIR/dist/KEXTPair-$VERSION.zip"
 DISK_IMAGE="$PROJECT_DIR/dist/KEXTPair-$VERSION.dmg"
+CLI_ARCHIVE="$PROJECT_DIR/dist/kextpair-cli-$VERSION.zip"
 VERIFY_ROOT="$(mktemp -d "${TMPDIR:-/private/tmp}/KEXTPair-verify.XXXXXX")"
 MOUNT_POINT="$VERIFY_ROOT/mount"
 cleanup() {
@@ -48,5 +50,17 @@ diff -r "$APP_DIR" "$MOUNT_POINT/$APP_NAME.app"
 hdiutil detach -quiet "$MOUNT_POINT"
 (cd "${DISK_IMAGE:h}" && shasum -a 256 -c "${DISK_IMAGE:t}.sha256")
 
+rm -f -- "$CLI_ARCHIVE" "$CLI_ARCHIVE.sha256"
+ditto -c -k --sequesterRsrc "$PROJECT_DIR/dist/kextpair" "$CLI_ARCHIVE"
+(cd "${CLI_ARCHIVE:h}" && shasum -a 256 "${CLI_ARCHIVE:t}" > "${CLI_ARCHIVE:t}.sha256")
+mkdir -p "$VERIFY_ROOT/cli"
+ditto -x -k "$CLI_ARCHIVE" "$VERIFY_ROOT/cli"
+codesign --verify --strict "$VERIFY_ROOT/cli/kextpair"
+cmp "$PROJECT_DIR/dist/kextpair" "$VERIFY_ROOT/cli/kextpair"
+archs=" $(lipo -archs "$VERIFY_ROOT/cli/kextpair") "
+[[ "$archs" == *" arm64 "* && "$archs" == *" x86_64 "* ]]
+(cd "${CLI_ARCHIVE:h}" && shasum -a 256 -c "${CLI_ARCHIVE:t}.sha256")
+
 print "$DISK_IMAGE"
 print "$ARCHIVE"
+print "$CLI_ARCHIVE"

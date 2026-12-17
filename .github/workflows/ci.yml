@@ -19,4 +19,6 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: KEXTPair
-          path: dist/KEXTPair.app
+          path: |
+            dist/KEXTPair.app
+            dist/kextpair

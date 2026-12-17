@@ -73,7 +73,7 @@ public struct SideExtractionManifest: Codable, Hashable, Sendable {
 }
 
 public struct PairExtractionManifest: Codable, Hashable, Sendable {
-    public static let currentFormatVersion = 2
+    public static let currentFormatVersion = 3
     public let formatVersion: Int
     public let generatedAt: Date
     public let componentIdentity, componentName, architecture: String

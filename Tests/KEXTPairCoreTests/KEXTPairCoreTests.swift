@@ -84,12 +84,16 @@ final class KEXTPairCoreTests: XCTestCase {
 
         let output = root.appendingPathComponent("result", isDirectory: true)
         let result = try await extractor.extract(PairExtractionRequest(pair: pair, architecture: "arm64e", outputDirectory: output))
-        let binary = output.appendingPathComponent("before/ExampleDriver.arm64e")
+        let binary = output.appendingPathComponent("before/ExampleDriver")
         XCTAssertEqual(try MachOContainer.inspect(Data(contentsOf: binary)).map(\.architecture), ["arm64e"])
         let mode = try FileManager.default.attributesOfItem(atPath: binary.path)[.posixPermissions] as? Int
         XCTAssertEqual(mode, 0o755)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: output.appendingPathComponent("after/ExampleDriver.dSYM.arm64e").path))
-        XCTAssertEqual(result.manifest.formatVersion, 2)
+        let dwarf = output.appendingPathComponent("after/ExampleDriver.dSYM/Contents/Resources/DWARF/ExampleDriver")
+        XCTAssertEqual(try MachOContainer.inspect(Data(contentsOf: dwarf)).map(\.uuid), ["10111213-1415-1617-1819-1A1B1C1D1E1F"])
+        let info = NSDictionary(contentsOf: output.appendingPathComponent("after/ExampleDriver.dSYM/Contents/Info.plist"))
+        XCTAssertEqual(info?["CFBundleIdentifier"] as? String, "com.apple.xcode.dsym.ExampleDriver")
+        XCTAssertEqual(result.manifest.formatVersion, 3)
+        XCTAssertEqual(result.manifest.before.binaryFile, "ExampleDriver")
         XCTAssertEqual(result.manifest.before.uuid, "10111213-1415-1617-1819-1A1B1C1D1E1F")
         XCTAssertEqual(result.manifest.before.uuidMatched, true)
         XCTAssertEqual(result.manifest.after.build, "25F71")
@@ -99,7 +103,7 @@ final class KEXTPairCoreTests: XCTestCase {
         let side = try JSONDecoder().decode(SideExtractionManifest.self,
                                             from: Data(contentsOf: result.directory(.before).appendingPathComponent("manifest.json")))
         XCTAssertEqual(side.symbolAvailability, .dwarfCompanion)
-        XCTAssertEqual(side.symbolFile, "ExampleDriver.dSYM.arm64e")
+        XCTAssertEqual(side.symbolFile, "ExampleDriver.dSYM/Contents/Resources/DWARF/ExampleDriver")
         XCTAssertEqual(Set(try FileManager.default.contentsOfDirectory(atPath: output.path)), ["before", "after", "manifest.json"])
     }
 
@@ -164,7 +168,7 @@ final class KEXTPairCoreTests: XCTestCase {
         let replaced = try await extractor.extract(PairExtractionRequest(pair: pair, architecture: "x86_64", outputDirectory: output, overwriteExisting: true))
         XCTAssertEqual(replaced.manifest.architecture, "x86_64")
         XCTAssertEqual(Set(try FileManager.default.contentsOfDirectory(atPath: output.path)), ["before", "after", "manifest.json"])
-        XCTAssertTrue(FileManager.default.fileExists(atPath: output.appendingPathComponent("after/ExampleDriver.x86_64").path))
+        XCTAssertEqual(try MachOContainer.inspect(Data(contentsOf: output.appendingPathComponent("after/ExampleDriver"))).map(\.architecture), ["x86_64"])
     }
 
     func testPlatformNamesAndArchitectureOrder() {
