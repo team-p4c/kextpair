@@ -1,0 +1,18 @@
+# SwiftPM / Xcode build output
+/.build/
+/.build-*/
+/.swiftpm/
+/DerivedData/
+/_workspace/
+*.xcuserstate
+
+# Packaged application and release artifacts
+/dist/
+
+# KDK and firmware downloads must not enter the source repository
+*.dmg
+*.ipsw
+KernelDebugKit*.pkg
+
+# macOS metadata
+.DS_Store
